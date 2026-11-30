@@ -26,7 +26,7 @@ use crate::errors::{
     conflict, forbidden, internal_error, invalid_request, is_unique_violation, log_database_error,
     not_found,
 };
-use crate::projects::{Project, find_accessible_project, parse_project_id};
+use crate::projects::{Project, parse_project_id, require_accessible_project};
 use crate::users::find_user_id_by_email;
 
 /// A project participant as returned by the members endpoints.
@@ -62,23 +62,6 @@ pub struct AddMemberRequest {
 
 fn project_not_found() -> Response {
     not_found("project not found")
-}
-
-/// Loads a project the caller may see, or the response to return instead.
-async fn require_project_access(
-    pool: &PgPool,
-    endpoint: &str,
-    project_id: i64,
-    user_id: i64,
-) -> Result<Project, Response> {
-    match find_accessible_project(pool, project_id, user_id).await {
-        Ok(Some(project)) => Ok(project),
-        Ok(None) => Err(project_not_found()),
-        Err(error) => {
-            log_database_error(endpoint, &error);
-            Err(internal_error())
-        }
-    }
 }
 
 /// Members are managed by the owner only.
@@ -173,7 +156,13 @@ async fn insert_member(
     .await
 }
 
+/// Removes a membership and unassigns the tasks that member held.
+///
+/// Both statements run in one transaction so a task can never be left assigned
+/// to someone who is no longer a participant. The task itself is kept.
 async fn delete_member(pool: &PgPool, project_id: i64, user_id: i64) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+
     let result = sqlx::query(
         r#"
         DELETE FROM project_members
@@ -183,10 +172,31 @@ async fn delete_member(pool: &PgPool, project_id: i64, user_id: i64) -> Result<b
     )
     .bind(project_id)
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
 
-    Ok(result.rows_affected() > 0)
+    if result.rows_affected() == 0 {
+        // Dropping the transaction rolls back the (empty) work.
+        return Ok(false);
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE tasks
+        SET assignee_id = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE project_id = $1
+          AND assignee_id = $2
+        "#,
+    )
+    .bind(project_id)
+    .bind(user_id)
+    .execute(&mut *transaction)
+    .await?;
+
+    transaction.commit().await?;
+
+    Ok(true)
 }
 
 /// Handles `GET /projects/{project_id}/members`.
@@ -200,7 +210,7 @@ pub async fn list_members(
         Err(response) => return response,
     };
 
-    if let Err(response) = require_project_access(
+    if let Err(response) = require_accessible_project(
         &pool,
         "GET /projects/{project_id}/members",
         project_id,
@@ -235,7 +245,7 @@ pub async fn add_member(
         Err(response) => return response,
     };
 
-    let project = match require_project_access(
+    let project = match require_accessible_project(
         &pool,
         "POST /projects/{project_id}/members",
         project_id,
@@ -299,7 +309,7 @@ pub async fn remove_member(
         Err(response) => return response,
     };
 
-    let project = match require_project_access(
+    let project = match require_accessible_project(
         &pool,
         "DELETE /projects/{project_id}/members/{user_id}",
         project_id,

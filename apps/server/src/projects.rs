@@ -87,7 +87,9 @@ pub struct UpdateProjectRequest {
 ///
 /// Plain serde maps both to `None`, which would make clearing the description
 /// impossible. Wrapping the deserialized value in `Some` keeps the distinction.
-fn deserialize_optional_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn deserialize_optional_field<'de, D, T>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -268,6 +270,26 @@ pub(crate) async fn find_accessible_project(
     .bind(user_id)
     .fetch_optional(pool)
     .await
+}
+
+/// Loads a project the caller may read, or the response to return instead.
+///
+/// Shared by the project, membership and task handlers so an inaccessible
+/// project always produces the same `404`.
+pub(crate) async fn require_accessible_project(
+    pool: &PgPool,
+    endpoint: &str,
+    project_id: i64,
+    user_id: i64,
+) -> Result<Project, Response> {
+    match find_accessible_project(pool, project_id, user_id).await {
+        Ok(Some(project)) => Ok(project),
+        Ok(None) => Err(project_not_found()),
+        Err(error) => {
+            log_database_error(endpoint, &error);
+            Err(internal_error())
+        }
+    }
 }
 
 async fn update_owned_project(

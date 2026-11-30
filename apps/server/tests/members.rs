@@ -64,6 +64,17 @@ async fn remove_member(app: &Router, token: &str, project_id: i64, user_id: i64)
     .await
 }
 
+async fn create_task(app: &Router, token: &str, project_id: i64, body: Value) -> ApiResponse {
+    send(
+        app,
+        "POST",
+        &format!("/projects/{project_id}/tasks"),
+        Some(body),
+        Some(token),
+    )
+    .await
+}
+
 fn roles(response: &ApiResponse) -> Vec<String> {
     response.json["members"]
         .as_array()
@@ -723,4 +734,56 @@ async fn membership_schema_constraints_and_migration_are_reversible() {
     assert!(table_exists, "the up migration must be re-applicable");
 
     schema.cleanup().await;
+}
+
+#[tokio::test]
+async fn removing_a_member_unassigns_their_tasks() {
+    let Some((_schema, app)) = setup().await else {
+        eprintln!("DATABASE_URL is not set; skipping member task unassignment test");
+        return;
+    };
+
+    let (_owner_id, owner_token) = register_and_login(&app, "alice@example.com", "Alice").await;
+    let (member_id, member_token) = register_and_login(&app, "bob@example.com", "Bob").await;
+    let project_id = create_project(&app, &owner_token, "Capstone").await;
+    let added = add_member(&app, &owner_token, project_id, "bob@example.com").await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+
+    let created = create_task(
+        &app,
+        &owner_token,
+        project_id,
+        json!({ "title": "Assigned work", "assignee_id": member_id }),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.json["assignee_id"], member_id);
+    let task_id = created.json["id"].as_i64().expect("numeric task id");
+
+    let removed = remove_member(&app, &owner_token, project_id, member_id).await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+
+    // The task survives, is no longer assigned, and the former member loses
+    // access to it together with the rest of the project.
+    let task = send(
+        &app,
+        "GET",
+        &format!("/projects/{project_id}/tasks/{task_id}"),
+        None,
+        Some(&owner_token),
+    )
+    .await;
+    assert_eq!(task.status, StatusCode::OK, "{}", task.body);
+    assert_eq!(task.json["title"], "Assigned work");
+    assert_eq!(task.json["assignee_id"], Value::Null);
+
+    let revoked = send(
+        &app,
+        "GET",
+        &format!("/projects/{project_id}/tasks/{task_id}"),
+        None,
+        Some(&member_token),
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::NOT_FOUND, "{}", revoked.body);
 }

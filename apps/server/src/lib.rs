@@ -14,6 +14,7 @@ pub mod members;
 pub mod password;
 pub mod projects;
 pub mod sessions;
+pub mod tasks;
 pub mod users;
 
 /// Builds the HTTP application with all routes and shared state.
@@ -42,6 +43,16 @@ pub fn app(pool: PgPool) -> Router {
         .route(
             "/projects/{project_id}/members/{user_id}",
             delete(members::remove_member),
+        )
+        .route(
+            "/projects/{project_id}/tasks",
+            get(tasks::list_tasks).post(tasks::create_task),
+        )
+        .route(
+            "/projects/{project_id}/tasks/{task_id}",
+            get(tasks::get_task)
+                .patch(tasks::update_task)
+                .delete(tasks::delete_task),
         )
         .with_state(pool)
 }
