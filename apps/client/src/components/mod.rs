@@ -8,6 +8,7 @@ pub mod empty_state;
 pub mod members_panel;
 pub mod page_header;
 pub mod spinner;
+pub mod tasks_panel;
 pub mod text_field;
 
 pub use alert::{Alert, AlertKind};
@@ -18,4 +19,5 @@ pub use empty_state::EmptyState;
 pub use members_panel::MembersPanel;
 pub use page_header::PageHeader;
 pub use spinner::Spinner;
+pub use tasks_panel::TasksPanel;
 pub use text_field::{TextAreaField, TextField};

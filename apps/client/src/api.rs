@@ -96,6 +96,75 @@ struct ListMembersResponse {
     members: Vec<Member>,
 }
 
+/// The three task states supported by the backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Todo,
+    InProgress,
+    Done,
+}
+
+impl TaskStatus {
+    /// Every status, in workflow order.
+    pub const ALL: [Self; 3] = [Self::Todo, Self::InProgress, Self::Done];
+
+    /// Label shown in the UI.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Todo => "To do",
+            Self::InProgress => "In progress",
+            Self::Done => "Done",
+        }
+    }
+
+    /// The value stored by the backend, also used as a `<select>` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::Done => "done",
+        }
+    }
+
+    /// Parses a `<select>` value. Unknown values are ignored by the UI.
+    pub fn from_value(value: &str) -> Option<Self> {
+        match value {
+            "todo" => Some(Self::Todo),
+            "in_progress" => Some(Self::InProgress),
+            "done" => Some(Self::Done),
+            _ => None,
+        }
+    }
+
+    /// Class for the status chip.
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Self::Todo => "task-status task-status-todo",
+            Self::InProgress => "task-status task-status-progress",
+            Self::Done => "task-status task-status-done",
+        }
+    }
+}
+
+/// A task in a project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Task {
+    pub id: i64,
+    pub project_id: i64,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: TaskStatus,
+    pub assignee_id: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListTasksResponse {
+    tasks: Vec<Task>,
+}
+
 /// The error body every failing endpoint returns.
 #[derive(Debug, Default, Deserialize)]
 struct ErrorBody {
@@ -166,6 +235,30 @@ struct ProjectWrite<'a> {
 #[derive(Serialize)]
 struct AddMemberRequest<'a> {
     email: &'a str,
+}
+
+#[derive(Serialize)]
+struct CreateTaskRequest<'a> {
+    title: &'a str,
+    description: Option<&'a str>,
+    assignee_id: Option<i64>,
+}
+
+/// A partial task update.
+///
+/// Omitting a field leaves it unchanged; `Some(None)` for `description` or
+/// `assignee_id` clears it. The UI always sends the fields it edits, so a quick
+/// status change only sends `status` and cannot overwrite a concurrent edit.
+#[derive(Debug, Default, Serialize)]
+pub struct TaskPatch<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<Option<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<TaskStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee_id: Option<Option<i64>>,
 }
 
 async fn read_json<T: serde::de::DeserializeOwned>(
@@ -338,6 +431,89 @@ pub async fn remove_member(token: &str, project_id: i64, user_id: i64) -> Result
         http()
             .delete(format!(
                 "{}/projects/{project_id}/members/{user_id}",
+                api_base_url()
+            ))
+            .bearer_auth(token),
+    )
+    .await
+}
+
+/// Lists the tasks of a project, newest first.
+pub async fn list_tasks(token: &str, project_id: i64) -> Result<Vec<Task>, ApiError> {
+    let response: ListTasksResponse = read_json(
+        http()
+            .get(format!("{}/projects/{project_id}/tasks", api_base_url()))
+            .bearer_auth(token),
+    )
+    .await?;
+
+    Ok(response.tasks)
+}
+
+/// Loads one task.
+///
+/// The task list already carries every field the UI shows, so this is kept for
+/// a future task detail screen and for targeted refreshes.
+#[allow(dead_code)]
+pub async fn get_task(token: &str, project_id: i64, task_id: i64) -> Result<Task, ApiError> {
+    read_json(
+        http()
+            .get(format!(
+                "{}/projects/{project_id}/tasks/{task_id}",
+                api_base_url()
+            ))
+            .bearer_auth(token),
+    )
+    .await
+}
+
+/// Creates a task in a project. A blank description or assignee is sent as
+/// `null`.
+pub async fn create_task(
+    token: &str,
+    project_id: i64,
+    title: &str,
+    description: Option<&str>,
+    assignee_id: Option<i64>,
+) -> Result<Task, ApiError> {
+    read_json(
+        http()
+            .post(format!("{}/projects/{project_id}/tasks", api_base_url()))
+            .bearer_auth(token)
+            .json(&CreateTaskRequest {
+                title,
+                description,
+                assignee_id,
+            }),
+    )
+    .await
+}
+
+/// Applies a partial update to a task.
+pub async fn update_task(
+    token: &str,
+    project_id: i64,
+    task_id: i64,
+    patch: &TaskPatch<'_>,
+) -> Result<Task, ApiError> {
+    read_json(
+        http()
+            .patch(format!(
+                "{}/projects/{project_id}/tasks/{task_id}",
+                api_base_url()
+            ))
+            .bearer_auth(token)
+            .json(patch),
+    )
+    .await
+}
+
+/// Deletes a task. Owner only.
+pub async fn delete_task(token: &str, project_id: i64, task_id: i64) -> Result<(), ApiError> {
+    read_empty(
+        http()
+            .delete(format!(
+                "{}/projects/{project_id}/tasks/{task_id}",
                 api_base_url()
             ))
             .bearer_auth(token),
