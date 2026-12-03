@@ -435,7 +435,10 @@ fn TaskRow(
         .clone()
         .unwrap_or_else(|| "No description yet.".to_owned());
     let updated = format::short_date(&task.updated_at);
-    let assignee = assignee.unwrap_or_else(|| "Unassigned".to_owned());
+    let assignee = match assignee {
+        Some(name) => format!("Assigned to {name}"),
+        None => "Unassigned".to_owned(),
+    };
     let status_class = task.status.css_class();
 
     rsx! {
@@ -447,7 +450,7 @@ fn TaskRow(
                 }
                 p { class: "task-description", "{description}" }
                 div { class: "task-meta",
-                    span { class: "task-assignee", "Assigned to {assignee}" }
+                    span { class: "task-assignee", "{assignee}" }
                     span { class: "task-updated", "Updated {updated}" }
                 }
             }
