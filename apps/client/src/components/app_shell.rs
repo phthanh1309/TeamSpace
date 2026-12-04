@@ -11,6 +11,9 @@ use crate::state::AppState;
 #[component]
 pub fn AppShell(children: Element) -> Element {
     let state = use_context::<AppState>();
+    let current_route = (state.route)();
+    let projects_active = matches!(current_route, Route::Dashboard | Route::Project { .. });
+    let discussion_active = matches!(current_route, Route::Discussion { .. });
     let (display_name, email) = match state.user() {
         Some(user) => (user.display_name, user.email),
         None => (String::new(), String::new()),
@@ -30,11 +33,19 @@ pub fn AppShell(children: Element) -> Element {
                 }
                 nav { class: "nav",
                     span { class: "nav-label", "Workspace" }
-                    div { class: "nav-item nav-item-active",
+                    button {
+                        class: if projects_active { "nav-item nav-item-active" } else { "nav-item" },
+                        onclick: move |_| state.navigate(Route::Dashboard),
                         span { class: "nav-dot" }
                         "Projects"
                     }
-                    p { class: "nav-note", "Tasks, discussion and deliverables arrive next." }
+                    button {
+                        class: if discussion_active { "nav-item nav-item-active" } else { "nav-item" },
+                        onclick: move |_| state.navigate(Route::Discussion { project_id: None }),
+                        span { class: "nav-dot" }
+                        "Discussion"
+                    }
+                    p { class: "nav-note", "Project conversations in one place." }
                 }
                 div { class: "sidebar-footer",
                     div { class: "user-card",

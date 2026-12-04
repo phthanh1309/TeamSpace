@@ -174,6 +174,14 @@ pub struct DiscussionMessage {
 #[derive(Debug, Deserialize)]
 struct ListDiscussionMessagesResponse {
     messages: Vec<DiscussionMessage>,
+    #[serde(default)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DiscussionMessagesPage {
+    pub messages: Vec<DiscussionMessage>,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -471,21 +479,26 @@ pub async fn list_tasks(token: &str, project_id: i64) -> Result<Vec<Task>, ApiEr
     Ok(response.tasks)
 }
 
-/// Loads the latest project messages in chronological order.
-pub async fn list_discussion_messages(
+/// Loads the latest page or the next older page of a project's discussion.
+pub async fn list_discussion_messages_page(
     token: &str,
     project_id: i64,
-) -> Result<Vec<DiscussionMessage>, ApiError> {
-    let response: ListDiscussionMessagesResponse = read_json(
-        http()
-            .get(format!(
-                "{}/projects/{project_id}/discussion/messages",
-                api_base_url()
-            ))
-            .bearer_auth(token),
-    )
-    .await?;
-    Ok(response.messages)
+    cursor: Option<&str>,
+) -> Result<DiscussionMessagesPage, ApiError> {
+    let mut request = http()
+        .get(format!(
+            "{}/projects/{project_id}/discussion/messages",
+            api_base_url()
+        ))
+        .bearer_auth(token);
+    if let Some(cursor) = cursor {
+        request = request.query(&[("cursor", cursor)]);
+    }
+    let response: ListDiscussionMessagesResponse = read_json(request).await?;
+    Ok(DiscussionMessagesPage {
+        messages: response.messages,
+        next_cursor: response.next_cursor,
+    })
 }
 
 /// Sends a message to a project's discussion.

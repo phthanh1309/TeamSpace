@@ -3,7 +3,7 @@
 use axum::{
     Json,
     extract::{
-        Path, State,
+        Path, Query, State,
         rejection::{JsonRejection, PathRejection},
     },
     http::StatusCode,
@@ -33,6 +33,13 @@ pub struct DiscussionMessage {
 #[derive(Debug, Serialize)]
 pub struct ListMessagesResponse {
     pub messages: Vec<DiscussionMessage>,
+    /// Opaque cursor for the next older page, when one exists.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListMessagesQuery {
+    cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,11 +47,26 @@ pub struct CreateMessageRequest {
     pub content: String,
 }
 
-async fn latest_messages(
+fn parse_cursor(cursor: &str) -> Option<(DateTime<Utc>, i64)> {
+    let (micros, id) = cursor.split_once(':')?;
+    let micros = micros.parse::<i64>().ok()?;
+    let id = id.parse::<i64>().ok()?;
+    if id <= 0 {
+        return None;
+    }
+    Some((DateTime::from_timestamp_micros(micros)?, id))
+}
+
+fn message_cursor(message: &DiscussionMessage) -> String {
+    format!("{}:{}", message.created_at.timestamp_micros(), message.id)
+}
+
+async fn message_batch(
     pool: &PgPool,
     project_id: i64,
-) -> Result<Vec<DiscussionMessage>, sqlx::Error> {
-    sqlx::query_as::<_, DiscussionMessage>(
+    before: Option<(DateTime<Utc>, i64)>,
+) -> Result<(Vec<DiscussionMessage>, Option<String>), sqlx::Error> {
+    let mut messages = sqlx::query_as::<_, DiscussionMessage>(
         r#"
         SELECT selected.id, selected.project_id, selected.author_id,
                u.display_name AS author_name, selected.content, selected.created_at
@@ -52,23 +74,36 @@ async fn latest_messages(
             SELECT id, project_id, author_id, content, created_at
             FROM discussion_messages
             WHERE project_id = $1
+              AND ($2::timestamptz IS NULL OR
+                   (created_at, id) < ($2::timestamptz, $3::bigint))
             ORDER BY created_at DESC, id DESC
-            LIMIT $2
+            LIMIT $4
         ) AS selected
         JOIN users u ON u.id = selected.author_id
-        ORDER BY selected.created_at ASC, selected.id ASC
+        ORDER BY selected.created_at DESC, selected.id DESC
         "#,
     )
     .bind(project_id)
-    .bind(LATEST_MESSAGE_LIMIT)
+    .bind(before.map(|(created_at, _)| created_at))
+    .bind(before.map(|(_, id)| id))
+    .bind(LATEST_MESSAGE_LIMIT + 1)
     .fetch_all(pool)
-    .await
+    .await?;
+
+    let has_more = messages.len() > LATEST_MESSAGE_LIMIT as usize;
+    messages.truncate(LATEST_MESSAGE_LIMIT as usize);
+    messages.reverse();
+    let next_cursor = has_more
+        .then(|| messages.first().map(message_cursor))
+        .flatten();
+    Ok((messages, next_cursor))
 }
 
 pub async fn list_messages(
     State(pool): State<PgPool>,
     auth: AuthUser,
     path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<ListMessagesQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let project_id = match parse_project_id(path) {
         Ok(id) => id,
@@ -86,8 +121,27 @@ pub async fn list_messages(
         return response;
     }
 
-    match latest_messages(&pool, project_id).await {
-        Ok(messages) => (StatusCode::OK, Json(ListMessagesResponse { messages })).into_response(),
+    let Query(query) = match query {
+        Ok(query) => query,
+        Err(_) => return invalid_request("cursor must be a valid discussion cursor"),
+    };
+    let before = match query.cursor.as_deref() {
+        Some(cursor) => match parse_cursor(cursor) {
+            Some(cursor) => Some(cursor),
+            None => return invalid_request("cursor must be a valid discussion cursor"),
+        },
+        None => None,
+    };
+
+    match message_batch(&pool, project_id, before).await {
+        Ok((messages, next_cursor)) => (
+            StatusCode::OK,
+            Json(ListMessagesResponse {
+                messages,
+                next_cursor,
+            }),
+        )
+            .into_response(),
         Err(error) => {
             log_database_error("GET /projects/{project_id}/discussion/messages", &error);
             internal_error()

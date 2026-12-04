@@ -42,6 +42,22 @@ async fn get(app: &axum::Router, project_id: i64, token: Option<&str>) -> suppor
     send(app, "GET", &messages_uri(project_id), None, token).await
 }
 
+async fn get_before(
+    app: &axum::Router,
+    project_id: i64,
+    token: Option<&str>,
+    cursor: &str,
+) -> support::ApiResponse {
+    send(
+        app,
+        "GET",
+        &format!("{}?cursor={cursor}", messages_uri(project_id)),
+        None,
+        token,
+    )
+    .await
+}
+
 #[tokio::test]
 async fn owner_and_current_member_can_read_and_send_messages() {
     let Some((schema, app)) = setup().await else {
@@ -146,11 +162,30 @@ async fn validates_message_content_and_returns_latest_fifty_in_chronological_ord
     assert_eq!(history.len(), 50);
     assert_eq!(history.first().unwrap()["content"], "message 5");
     assert_eq!(history.last().unwrap()["content"], "message 54");
+    let cursor = listed.json["next_cursor"]
+        .as_str()
+        .expect("older page cursor");
     let ids: Vec<i64> = history
         .iter()
         .map(|message| message["id"].as_i64().unwrap())
         .collect();
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+
+    let older = get_before(&app, project_id, Some(&token), cursor).await;
+    assert_eq!(older.status, StatusCode::OK, "{}", older.body);
+    let older_messages = older.json["messages"].as_array().expect("messages array");
+    assert_eq!(older_messages.len(), 5);
+    assert_eq!(older_messages.first().unwrap()["content"], "first message");
+    assert_eq!(older_messages.last().unwrap()["content"], "message 4");
+    assert!(older.json["next_cursor"].is_null());
+
+    let malformed = get_before(&app, project_id, Some(&token), "not-a-cursor").await;
+    assert_eq!(
+        malformed.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        malformed.body
+    );
 
     schema.cleanup().await;
 }

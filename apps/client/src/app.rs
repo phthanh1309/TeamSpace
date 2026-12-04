@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 
 use crate::components::AppShell;
-use crate::pages::{DashboardPage, LoginPage, ProjectDetailPage, RegisterPage};
+use crate::pages::{DashboardPage, DiscussionHubPage, LoginPage, ProjectDetailPage, RegisterPage};
 use crate::routes::Route;
 use crate::state::{AppState, Session};
 
@@ -23,6 +23,11 @@ pub fn App() -> Element {
             Route::Project { id } => rsx! {
                 AppShell {
                     ProjectDetailPage { key: "{id}", project_id: id }
+                }
+            },
+            Route::Discussion { .. } => rsx! {
+                AppShell {
+                    DiscussionHubPage {}
                 }
             },
             _ => rsx! {

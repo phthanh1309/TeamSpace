@@ -11,4 +11,5 @@ pub enum Route {
     Register,
     Dashboard,
     Project { id: i64 },
+    Discussion { project_id: Option<i64> },
 }
