@@ -160,6 +160,27 @@ pub struct Task {
     pub updated_at: String,
 }
 
+/// A message in a project's shared discussion.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DiscussionMessage {
+    pub id: i64,
+    pub project_id: i64,
+    pub author_id: i64,
+    pub author_name: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListDiscussionMessagesResponse {
+    messages: Vec<DiscussionMessage>,
+}
+
+#[derive(Serialize)]
+struct CreateDiscussionMessageRequest<'a> {
+    content: &'a str,
+}
+
 #[derive(Debug, Deserialize)]
 struct ListTasksResponse {
     tasks: Vec<Task>,
@@ -448,6 +469,41 @@ pub async fn list_tasks(token: &str, project_id: i64) -> Result<Vec<Task>, ApiEr
     .await?;
 
     Ok(response.tasks)
+}
+
+/// Loads the latest project messages in chronological order.
+pub async fn list_discussion_messages(
+    token: &str,
+    project_id: i64,
+) -> Result<Vec<DiscussionMessage>, ApiError> {
+    let response: ListDiscussionMessagesResponse = read_json(
+        http()
+            .get(format!(
+                "{}/projects/{project_id}/discussion/messages",
+                api_base_url()
+            ))
+            .bearer_auth(token),
+    )
+    .await?;
+    Ok(response.messages)
+}
+
+/// Sends a message to a project's discussion.
+pub async fn create_discussion_message(
+    token: &str,
+    project_id: i64,
+    content: &str,
+) -> Result<DiscussionMessage, ApiError> {
+    read_json(
+        http()
+            .post(format!(
+                "{}/projects/{project_id}/discussion/messages",
+                api_base_url()
+            ))
+            .bearer_auth(token)
+            .json(&CreateDiscussionMessageRequest { content }),
+    )
+    .await
 }
 
 /// Loads one task.

@@ -9,6 +9,7 @@ use axum::{
 use sqlx::PgPool;
 
 pub mod auth;
+pub mod discussion;
 pub mod errors;
 pub mod members;
 pub mod password;
@@ -53,6 +54,10 @@ pub fn app(pool: PgPool) -> Router {
             get(tasks::get_task)
                 .patch(tasks::update_task)
                 .delete(tasks::delete_task),
+        )
+        .route(
+            "/projects/{project_id}/discussion/messages",
+            get(discussion::list_messages).post(discussion::create_message),
         )
         .with_state(pool)
 }

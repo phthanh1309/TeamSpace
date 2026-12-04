@@ -4,8 +4,8 @@ use dioxus::prelude::*;
 
 use crate::api::{self, ApiError, Project};
 use crate::components::{
-    Alert, AlertKind, Button, ButtonVariant, EmptyState, MembersPanel, Spinner, TasksPanel,
-    TextAreaField, TextField,
+    Alert, AlertKind, Button, ButtonVariant, DiscussionPanel, EmptyState, MembersPanel, Spinner,
+    TasksPanel, TextAreaField, TextField,
 };
 use crate::format;
 use crate::routes::Route;
@@ -206,6 +206,8 @@ pub fn ProjectDetailPage(project_id: i64) -> Element {
             MembersPanel { project_id: found.id, is_owner }
 
             TasksPanel { project_id: found.id, is_owner }
+
+            DiscussionPanel { project_id: found.id }
 
             if editing() && is_owner {
                 section { class: "detail-card",

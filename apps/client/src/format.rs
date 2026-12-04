@@ -29,3 +29,12 @@ pub fn short_date(value: &str) -> String {
 
     format!("{day} {month} {year}")
 }
+
+/// Formats an ISO timestamp for the project discussion timeline.
+pub fn message_time(value: &str) -> String {
+    let date = short_date(value);
+    match value.get(11..16) {
+        Some(time) => format!("{date} · {time}"),
+        None => date,
+    }
+}
